@@ -191,7 +191,7 @@ impl NotionClient {
                 } else {
                     2.0 * (attempt as f64 + 1.0)
                 };
-                // Interruptible so "Hủy" stays responsive during long backoffs.
+                // Interruptible so "Cancel" stays responsive during long backoffs.
                 if !self.sleep_cancelable(Duration::from_secs_f64(wait)) {
                     return Err(NotionError::Cancelled);
                 }

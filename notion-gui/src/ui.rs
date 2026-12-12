@@ -145,8 +145,8 @@ fn poll(app: &mut AppState, ctx: &Context) {
 
 fn format_summary(stats: &Stats, cancelled: bool) -> String {
     format!(
-        "{} — ghi: {} file, bỏ qua: {}, từ: {}, lỗi: {}",
-        if cancelled { "Đã hủy" } else { "Hoàn tất" },
+        "{} — written: {} files, skipped: {}, words: {}, errors: {}",
+        if cancelled { "Cancelled" } else { "Done" },
         stats.written,
         stats.skipped,
         stats.words,
@@ -157,7 +157,7 @@ fn format_summary(stats: &Stats, cancelled: bool) -> String {
 fn start_connect(app: &mut AppState) {
     let token = app.token.trim().to_string();
     if token.is_empty() {
-        app.connect_error = Some("Token trống".into());
+        app.connect_error = Some("Token is empty".into());
         return;
     }
     let (tx, rx) = channel();
@@ -199,12 +199,12 @@ fn start_export(app: &mut AppState) {
     let Some(tree) = app.tree.as_ref() else { return };
     let pages: Vec<ExportPage> = tree.export_selection();
     if pages.is_empty() {
-        app.summary = Some("Chưa chọn trang nào".into());
+        app.summary = Some("No pages selected".into());
         return;
     }
     let out = PathBuf::from(app.out_dir.trim());
     if out.as_os_str().is_empty() {
-        app.summary = Some("Chưa chọn folder đích".into());
+        app.summary = Some("No destination folder chosen".into());
         return;
     }
     let token = app.token.trim().to_string();
@@ -227,7 +227,7 @@ fn start_export(app: &mut AppState) {
                 return;
             }
         };
-        // Lets retry/rate-limit sleeps be interrupted by "Hủy".
+        // Lets retry/rate-limit sleeps be interrupted by "Cancel".
         client.set_cancel(cancel.clone());
         export::run(&mut client, &out, &pages, force, &cancel, tx);
     });
@@ -247,12 +247,12 @@ fn top_panel(app: &mut AppState, ui: &mut egui::Ui) {
             ui.label("Token:");
             let pw = egui::TextEdit::singleline(&mut app.token)
                 .password(true)
-                .hint_text("ntn_... hoặc secret_...");
+                .hint_text("ntn_... or secret_...");
             if ui.add_enabled(!app.connecting && !app.exporting, pw).lost_focus() {
                 app.token = app.token.trim().to_string();
             }
             if ui
-                .add_enabled(!app.connecting && !app.exporting, egui::Button::new("Kết nối"))
+                .add_enabled(!app.connecting && !app.exporting, egui::Button::new("Connect"))
                 .clicked()
             {
                 start_connect(app);
@@ -268,7 +268,7 @@ fn top_panel(app: &mut AppState, ui: &mut egui::Ui) {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
-                    .add_enabled(app.connected_as.is_some() && !app.loading && !app.exporting, egui::Button::new("Tải danh sách trang"))
+                    .add_enabled(app.connected_as.is_some() && !app.loading && !app.exporting, egui::Button::new("Load pages"))
                     .clicked()
                 {
                     start_load(app);
@@ -289,23 +289,23 @@ fn central_panel(app: &mut AppState, ui: &mut egui::Ui) {
         let filter = app.filter.clone();
         let Some(tree) = app.tree.as_mut() else {
             ui.horizontal(|ui| {
-                ui.label("Nhập token → Kết nối → Tải danh sách trang.");
+                ui.label("Enter token → Connect → Load pages.");
             });
             return;
         };
         ui.horizontal(|ui| {
-            ui.label("Lọc:");
+            ui.label("Filter:");
             ui.add(egui::TextEdit::singleline(&mut app.filter).desired_width(180.0));
-            if ui.button("Chọn tất cả").clicked() {
+            if ui.button("Select all").clicked() {
                 tree.select_all();
             }
-            if ui.button("Bỏ chọn").clicked() {
+            if ui.button("Clear").clicked() {
                 tree.clear_all();
             }
             ui.separator();
-            ui.label(format!("đã chọn: {}", tree.selected_count()));
+            ui.label(format!("selected: {}", tree.selected_count()));
             if app.db_rows_skipped > 0 {
-                ui.label(RichText::new(format!("(bỏ qua {} database rows)", app.db_rows_skipped)).weak());
+                ui.label(RichText::new(format!("({} database rows skipped)", app.db_rows_skipped)).weak());
             }
         });
         ui.separator();
@@ -369,21 +369,21 @@ fn render_node(tree: &mut TreeModel, ui: &mut egui::Ui, i: usize, filtering: boo
 fn bottom_panel(app: &mut AppState, ui: &mut egui::Ui) {
     egui::Panel::bottom("bottom").show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label("Folder đích:");
+            ui.label("Destination folder:");
             ui.add(egui::TextEdit::singleline(&mut app.out_dir).desired_width(260.0));
-            if ui.button("Chọn…").clicked() {
+            if ui.button("Browse…").clicked() {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     app.out_dir = dir.to_string_lossy().to_string();
                 }
             }
             ui.separator();
-            ui.label("Định dạng:");
+            ui.label("Format:");
             egui::ComboBox::from_id_salt("format")
                 .selected_text("Markdown")
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut app.format, 0, "Markdown (mặc định)");
+                    ui.selectable_value(&mut app.format, 0, "Markdown (default)");
                 });
-            ui.checkbox(&mut app.force, "Export lại tất cả");
+            ui.checkbox(&mut app.force, "Re-export all");
         });
         ui.horizontal(|ui| {
             let can_export = app.connected_as.is_some()
@@ -394,7 +394,7 @@ fn bottom_panel(app: &mut AppState, ui: &mut egui::Ui) {
                 start_export(app);
             }
             if app.exporting {
-                if ui.button("Hủy").clicked() {
+                if ui.button("Cancel").clicked() {
                     if let Some(c) = &app.cancel {
                         c.store(true, Ordering::Relaxed);
                     }
