@@ -10,24 +10,24 @@ dependencies: []
 # Phase 1: Crate scaffold
 
 ## Overview
-Tạo crate `notion-gui/` với dependency đã chốt và skeleton module rỗng để các phase sau fill vào.
+Create crate `notion-gui/` with the finalized dependencies and empty module skeletons for later phases to fill in.
 
 ## Requirements
-- Functional: `cargo run` mở được cửa sổ egui trống; `cargo test` chạy được (0 test).
-- Non-functional: dependency tối đa đúng danh sách đóng băng; release profile tối ưu size sẵn.
+- Functional: `cargo run` opens an empty egui window; `cargo test` runs (0 tests).
+- Non-functional: dependencies exactly the frozen list; size-optimized release profile already in place.
 
 ## Architecture
-Crate độc lập trong `notion-gui/`, không phụ thuộc code Python. Workspace = thư mục repo hiện tại
-(đặt crate ngang cấp với các script Python).
+Standalone crate in `notion-gui/`, no dependency on Python code. Workspace = current repo directory
+(crate placed alongside the Python scripts).
 
 ## Related Code Files
 - Create: `notion-gui/Cargo.toml`
-- Create: `notion-gui/src/main.rs` (App rỗng, window 900x640)
-- Create: `notion-gui/src/{notion_api,tree,fsname,export,ui}.rs` (stub rỗng)
+- Create: `notion-gui/src/main.rs` (empty App, window 900x640)
+- Create: `notion-gui/src/{notion_api,tree,fsname,export,ui}.rs` (empty stubs)
 
 ## Implementation Steps
-1. `cargo init notion-gui` (hoặc tạo tay `Cargo.toml`).
-2. Khai báo dependency đúng version đã chốt:
+1. `cargo init notion-gui` (or create `Cargo.toml` by hand).
+2. Declare dependencies at the exact finalized versions:
    ```toml
    [dependencies]
    eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
@@ -44,14 +44,14 @@ Crate độc lập trong `notion-gui/`, không phụ thuộc code Python. Worksp
    panic = "abort"
    strip = true
    ```
-3. `main.rs`: struct `NotionExportApp` implement `eframe::App`, `ui.rs::show()` render placeholder.
-4. Chạy `cargo run` xác nhận cửa sổ mở; `cargo build --release` xác nhận build sạch.
+3. `main.rs`: struct `NotionExportApp` implementing `eframe::App`, `ui.rs::show()` renders a placeholder.
+4. Run `cargo run` to confirm the window opens; `cargo build --release` to confirm a clean build.
 
 ## Success Criteria
-- [x] `cargo run` mở cửa sổ egui không lỗi.
-- [x] `cargo build --release` thành công, không warning blocking.
-- [x] Cargo.lock chỉ chứa dependency trong danh sách (+ transitive bắt buộc).
+- [x] `cargo run` opens the egui window without errors.
+- [x] `cargo build --release` succeeds, no blocking warnings.
+- [x] Cargo.lock contains only dependencies from the list (+ required transitive deps).
 
 ## Risk Assessment
-egui 0.38 có thể đổi API so với document cũ → nếu `default-features` gây thiếu font thì bật
-`default_fonts` (đã thêm sẵn). Rủi ro thấp.
+egui 0.38 may have changed its API vs old docs → if `default-features` causes missing fonts, enable
+`default_fonts` (already added). Low risk.

@@ -10,52 +10,52 @@ dependencies: [2]
 # Phase 3: Tree model + filename safety
 
 ## Overview
-Xây cây trang từ list phẳng của API (port `build_tree`), quản lý selection tri-state cho UI,
-và port `sanitize`/`unique_name` để tên file an toàn trên Windows. Là nền cho GUI Phase 5.
+Build the page tree from the API's flat list (port `build_tree`), manage tri-state selection for the UI,
+and port `sanitize`/`unique_name` so filenames are safe on Windows. Foundation for the Phase 5 GUI.
 
 ## Requirements
 - Functional:
-  - `PageNode { id, title, parent_id, children: Vec<usize>, depth }` — chỉ metadata, KHÔNG content.
-  - `build_tree(pages) -> (roots, nodes)`: trang có `parent.page_id` nằm trong tập → con;
-    còn lại (parent ngoài tập / database / workspace) → root. Sắp xếp con theo title.
-  - Selection tri-state per node: `Selected | Partial | Unselected`. Tick cha → chọn cả subtree;
-    con đổi → cha recompute Partial. `selected_ids()` trả danh sách trang cần export.
-  - `descendant_count(node)` hiện số trang con cạnh mỗi node (để user thấy quy mô trước khi tick).
-  - `sanitize(name, fallback)`: NFC, bỏ `[<>:"/\|?*\x00-\x1f]`, gộp whitespace, trim `.`/space,
-    reserved Windows (CON/PRN/AUX/NUL/COM1-9/LPT1-9) thêm `_`, giới hạn 120 ký tự, rỗng → fallback.
-  - `unique_name(base, taken) -> String`: thêm ` 2`, ` 3`… đến khi trùng không (so lowercase),
-    cập nhật `taken`.
-- Non-functional: tree phải xử lý được ≥ 1000 node mượt (probe toàn workspace có thể lớn).
+  - `PageNode { id, title, parent_id, children: Vec<usize>, depth }` — metadata only, NO content.
+  - `build_tree(pages) -> (roots, nodes)`: a page whose `parent.page_id` is in the set → child;
+    otherwise (parent outside the set / database / workspace) → root. Sort children by title.
+  - Per-node tri-state selection: `Selected | Partial | Unselected`. Ticking a parent → selects the whole subtree;
+    a child changes → parent recomputes to Partial. `selected_ids()` returns the pages to export.
+  - `descendant_count(node)` shows the descendant page count next to each node (so the user sees the scale before ticking).
+  - `sanitize(name, fallback)`: NFC, strip `[<>:"/\|?*\x00-\x1f]`, collapse whitespace, trim `.`/spaces,
+    append `_` to Windows reserved names (CON/PRN/AUX/NUL/COM1-9/LPT1-9), cap at 120 chars, empty → fallback.
+  - `unique_name(base, taken) -> String`: append ` 2`, ` 3`… until no collision (case-insensitive compare),
+    updating `taken`.
+- Non-functional: the tree must handle ≥ 1000 nodes smoothly (a whole-workspace probe can be large).
 
 ## Architecture
-`tree.rs` giữ `Vec<PageNode>` phẳng + map id→index; selection là `Vec<NodeState]` song song.
-Không cấp phát theo số trang con khi chỉ cần count (đếm đệ quy có memo hoặc precompute).
-`fsname.rs` tách riêng vì dùng cả bởi export worker (Phase 4).
+`tree.rs` keeps a flat `Vec<PageNode>` + id→index map; selection is a parallel `Vec<NodeState]`.
+No allocation proportional to child count when only a count is needed (memoized recursive count or precompute).
+`fsname.rs` is separate because the export worker (Phase 4) also uses it.
 
 ## Related Code Files
 - Modify: `notion-gui/src/tree.rs`
 - Modify: `notion-gui/src/fsname.rs`
-- Test: unit test trong cả hai file
+- Test: unit tests in both files
 
 ## Implementation Steps
-1. `fsname.rs`: port `RESERVED`, `sanitize`, `unique_name` từ Python (dòng 40-42, 116-125, 163-170).
-2. `tree.rs`: struct `PageNode`, `build_tree` port từ Python `build_tree` (dòng 148-160) + chuẩn hoá
-   id bằng `norm_id` khi map parent.
-3. Selection: enum `NodeState`, hàm `set_subtree(node, selected)`, `recompute_ancestors`,
-   `selected_ids`. Lưu `parent_index` để đi lên.
-4. `descendant_count` precompute 1 lần sau build (duyệt theo thứ tự con trước cha).
+1. `fsname.rs`: port `RESERVED`, `sanitize`, `unique_name` from Python (lines 40-42, 116-125, 163-170).
+2. `tree.rs`: struct `PageNode`, `build_tree` ported from Python `build_tree` (lines 148-160) + normalize
+   ids with `norm_id` when mapping parents.
+3. Selection: enum `NodeState`, functions `set_subtree(node, selected)`, `recompute_ancestors`,
+   `selected_ids`. Store `parent_index` to walk upward.
+4. `descendant_count` precomputed once after build (walk children-before-parents order).
 5. Test `sanitize`: `{"con","prn","a:b","a/b","  ","x".repeat(200),"生成AI 開発 コンサル",
-   "WebRTC(hospitalia voice support)"}` → kết quả mong đợi.
-6. Test `unique_name`: 2 trang cùng title → `Foo`, `Foo 2`; taken shared giữa file & folder.
-7. Test `build_tree` + selection với fixture 5 trang có cha/con/cháu: tick cha → selected_ids
-   đủ 5; bỏ 1 lá → cha thành Partial.
+   "WebRTC(hospitalia voice support)"}` → expected results.
+6. Test `unique_name`: 2 pages with the same title → `Foo`, `Foo 2`; `taken` shared between files & folders.
+7. Test `build_tree` + selection with a 5-page fixture with parent/child/grandchild: tick the parent → selected_ids
+   has all 5; uncheck one leaf → parent becomes Partial.
 
 ## Success Criteria
-- [x] Test `sanitize`/`unique_name`/`build_tree`/selection xanh.
-- [x] Tree 1000 node build + recompute selection < 50ms (benchmark nhanh trong test).
-- [x] Không giữ nội dung trang trong `PageNode` (chỉ id/title/parent).
+- [x] `sanitize`/`unique_name`/`build_tree`/selection tests green.
+- [x] 1000-node tree build + selection recompute < 50ms (quick benchmark in test).
+- [x] No page content kept in `PageNode` (id/title/parent only).
 
 ## Risk Assessment
-egui tree render + indent là phần dễ bugs nhất (đã nêu ở plan). Phase này chỉ làm DATA model,
-UI render ở Phase 5 — tách rời để test logic không cần GUI. Nếu selection recompute đệ quy chậm
-với cây rất sâu → chuyển sang iterative stack. tín hiệu broke: test 1000 node > 200ms → tối ưu memo.
+egui tree render + indent is the most bug-prone part (noted in the plan). This phase only builds the DATA model,
+UI rendering in Phase 5 — separated so the logic can be tested without a GUI. If recursive selection recompute is slow
+on very deep trees → switch to an iterative stack. Broke signal: 1000-node test > 200ms → optimize with memo.

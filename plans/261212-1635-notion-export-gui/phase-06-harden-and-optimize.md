@@ -10,50 +10,49 @@ dependencies: [5]
 # Phase 6: Harden + optimize
 
 ## Overview
-Chốt các ràng buộc "nhỏ – nhẹ – nhanh – an toàn" của user: audit token, đo size/RAM, chạy
-acceptance end-to-end against `export/` hiện có, cập nhật README.
+Lock in the user's "small – light – fast – safe" constraints: audit the token, measure size/RAM, run
+acceptance end-to-end against the existing `export/`, update the README.
 
 ## Requirements
 - Functional:
-  - Acceptance E2E: export 5 section gốc (Page ID trong README) ra folder trống → đối chiếu
-    `manifest.json` với `export/manifest.json` (tên trang + word count, cho phép lệch do
-    unknown-block đã xử lý khác biệt nhỏ — ghi chú nếu lệch).
-  - Resume E2E: chạy lần 2 cùng folder → 100% skip, 0 request tải lại.
-- Non-functional (đo và ghi số liệu vào report):
-  - `cargo build --release` → binary ≤ 15 MB (kiểm tra bằng `Get-Item`).
-  - RAM idle sau khi load xong tree ≤ 150 MB (Task Manager / `Get-Process`).
-  - Audit: `rg -n "token" notion-gui/src` → không chỗ nào in/ghi token; không `println!` chứa
-    biến token; manifest/report không chứa token.
-  - `cargo clippy` không lỗi `panic` trong library code; dependency mới = 0 (ngoài danh sách).
+  - E2E acceptance: export the 5 original sections (Page IDs in the README) to an empty folder → compare
+    `manifest.json` against `export/manifest.json` (page names + word counts; small drift allowed from
+    differently-handled unknown blocks — note any drift).
+  - E2E resume: second run into the same folder → 100% skip, 0 re-download requests.
+- Non-functional (measure and record the numbers in the report):
+  - `cargo build --release` → binary ≤ 15 MB (check with `Get-Item`).
+  - Idle RAM after the tree loads ≤ 150 MB (Task Manager / `Get-Process`).
+  - Audit: `rg -n "token" notion-gui/src` → nowhere prints/writes the token; no `println!` containing
+    the token variable; manifest/report contain no token.
+  - `cargo clippy` no `panic` errors in library code; new dependencies = 0 (beyond the list).
 
 ## Architecture
-Không đổi kiến trúc — phase này là kiểm định + vá. Mọi fix phải kèm test nếu thuộc logic
-(fsname/tree/export); fix UI thì manual-test lại checklist Phase 5.
+No architecture changes — this phase is verification + patching. Every logic fix
+(fsname/tree/export) must come with a test; UI fixes re-run the Phase 5 manual-test checklist.
 
 ## Related Code Files
-- Modify: `notion-gui/src/*` (vá theo phát hiện)
-- Modify: `README.md` (thay hướng dẫn chạy Python bằng hướng dẫn dùng app + ghi chú token
-  an toàn + hướng dẫn revoke)
+- Modify: `notion-gui/src/*` (patch per findings)
+- Modify: `README.md` (replace the Python run instructions with app usage + token
+  safety note + revoke instructions)
 
 ## Implementation Steps
-1. Chạy E2E acceptance với token thật (token hiện có trong `notion-token.txt` — dùng xong
-   nhắc user revoke như README đã ghi).
-2. Đo binary size + RAM idle, ghi số liệu.
-3. Audit token (grep + đọc kỹ 6 file src).
-4. `cargo clippy --all-targets` + sửa warning đáng kể.
-5. Cập nhật README: mục "App GUI (Rust)" — cách build/run, flow sử dụng, bảng so với pipeline
-   Python cũ; giữ phần giới hạn NotebookLM.
-6. Nếu số liệu size/RAM vượt ngưỡng → cắt dependency (ứng viên: bỏ `rfd` dùng text box path,
-   bỏ glow→glow vẫn là nhẹ nhất; xem lại feature eframe).
+1. Run E2E acceptance with a real token (token currently in `notion-token.txt` — after use,
+   remind the user to revoke it as the README says).
+2. Measure binary size + idle RAM, record the numbers.
+3. Audit the token (grep + carefully read all 6 src files).
+4. `cargo clippy --all-targets` + fix meaningful warnings.
+5. Update the README: "App GUI (Rust)" section — how to build/run, usage flow, comparison table vs the old
+   Python pipeline; keep the NotebookLM limitations section.
+6. If size/RAM numbers exceed the thresholds → cut dependencies (candidates: drop `rfd` and use a text box for the path,
+   glow stays — it's the lightest; review eframe features).
 
 ## Success Criteria
-- [x] E2E export khớp `export/` (hoặc lệch có ghi chú + lý do).
-- [x] Binary ≤ 15 MB, RAM idle ≤ 150 MB — số liệu ghi vào report.md của plan.
-- [x] Audit token sạch 100%.
-- [x] README cập nhật xong.
+- [x] E2E export matches `export/` (or drift noted with reasons).
+- [x] Binary ≤ 15 MB, idle RAM ≤ 150 MB — numbers recorded in the plan's report.md.
+- [x] Token audit 100% clean.
+- [x] README updated.
 
 ## Risk Assessment
-Word count lệch giữa Python và Rust do cách đếm (`split()` vs unicode) hoặc unknown-block splice
-khác nhau → chuẩn hóa: dùng cùng công thức `text.split_whitespace().count()` như Python
-`len(md.split())` gần đúng; nếu lệch >5% ở ≥5 trang thì điều chỉnh cho khớp, không chấp nhận
-lệch âm thầm. Tín hiệu broke: đối chiếu manifest có >5 trang lệch >5%.
+Word-count drift between Python and Rust from the counting method (`split()` vs unicode) or differing unknown-block splices
+→ standardize: use the same formula as Python's approximate `len(md.split())`, i.e. `text.split_whitespace().count()`; if drift >5% on ≥5 pages,
+adjust until it matches — do not accept silent drift. Broke signal: manifest comparison shows >5 pages drifting >5%.

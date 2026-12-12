@@ -1,6 +1,6 @@
 ---
 title: "Notion Export GUI (Rust/egui)"
-description: "App GUI Rust: nhập PAT, hiện cây trang Notion dạng checkbox, chọn subtree + folder đích, export Markdown có resume. Ưu tiên binary nhỏ, RAM thấp, nhanh, an toàn."
+description: "Rust GUI app: enter PAT, show Notion page tree with checkboxes, select subtree + destination folder, Markdown export with resume. Priorities: small binary, low RAM, fast, safe."
 status: done
 priority: P1
 effort: "2-3d"
@@ -12,69 +12,69 @@ created: 2026-12-12
 
 ## Overview
 
-Biến pipeline Python (`notion-export.py` + `group-for-notebooklm.py`) thành một app GUI
-single-binary viết bằng Rust với **egui/eframe**. User nhập Personal API token → app liệt kê
-toàn bộ trang Notion thành cây (giống cấu trúc parent/child trong Notion) → user tick chọn
-những trang/nhóm con muốn export → chọn folder đích + định dạng (mặc định & duy nhất: Markdown)
-→ export chạy nền có progress, hỗ trợ resume.
+Turn the Python pipeline (`notion-export.py` + `group-for-notebooklm.py`) into a single-binary GUI
+app written in Rust with **egui/eframe**. User enters a Personal API token → app lists
+all Notion pages as a tree (matching parent/child structure in Notion) → user ticks
+pages/child groups to export → picks destination folder + format (default & only: Markdown)
+→ background export with progress, resume supported.
 
-Logic API port **chính xác** từ `notion-export.py` đã kiểm chứng: throttle ~3 req/s, retry
-429/5xx theo `Retry-After`, `norm_id` chuẩn hóa UUID, `sanitize` tên file Windows, `unique_name`
-chống trùng, splice `unknown_block_ids`, resume bỏ qua file đã tồn tại.
+API logic ported **exactly** from the proven `notion-export.py`: throttle ~3 req/s, retry
+429/5xx per `Retry-After`, `norm_id` normalizes UUIDs, `sanitize` for Windows filenames, `unique_name`
+for collisions, splice `unknown_block_ids`, resume skips existing files.
 
-## Ràng buộc từ user (brainstorm contract đã duyệt)
+## User constraints (approved brainstorm contract)
 
-- **File nhỏ:** release profile tối ưu size (`opt-level="s"`, `lto`, `strip`, `panic="abort"`),
-  dependency tối thiểu — MỖI crate thêm phải justification. Binary release mục tiêu **≤ 15 MB**.
-- **Bộ nhớ nhỏ:** KHÔNG giữ nội dung trang trong RAM khi load cây — chỉ giữ metadata
-  (id, title, parent). Nội dung chỉ tồn tại thoáng qua khi ghi từng trang. RAM idle mục tiêu **≤ 150 MB**.
-- **Chạy nhanh:** bottleneck là rate limit Notion (~3 req/s) nên tuần tự là đủ; search paginate
-  `page_size=100`; export chạy thread nền không block UI.
-- **An toàn:**
-  - Token chỉ nằm trong RAM + widget nhập masked (`egui` Password), KHÔNG ghi xuống disk/log/manifest.
-  - TLS qua **rustls** (reqwest, không openssl).
-  - Tên file sanitize đầy đủ (reserved names Windows, ký tự cấm, NFC, ≤120 ký tự) → không path traversal.
-  - Không ghi đè file đã có trừ khi bật "export lại tất cả".
-  - Error API (401/403/429/mạng) hiện rõ trong UI, không panic; export có nút **Cancel**.
+- **Small file:** release profile optimized for size (`opt-level="s"`, `lto`, `strip`, `panic="abort"`),
+  minimal dependencies — EVERY added crate needs justification. Release binary target **≤ 15 MB**.
+- **Low memory:** do NOT keep page content in RAM while loading the tree — only metadata
+  (id, title, parent). Content exists only transiently while writing each page. Idle RAM target **≤ 150 MB**.
+- **Fast:** bottleneck is Notion's rate limit (~3 req/s) so sequential is fine; search paginated with
+  `page_size=100`; export runs on a background thread, never blocks the UI.
+- **Safe:**
+  - Token lives only in RAM + masked input widget (`egui` Password), NEVER written to disk/log/manifest.
+  - TLS via **rustls** (reqwest, not openssl).
+  - Filenames fully sanitized (Windows reserved names, forbidden characters, NFC, ≤120 chars) → no path traversal.
+  - Never overwrite existing files unless "re-export all" is enabled.
+  - API errors (401/403/429/network) shown clearly in the UI, no panic; export has a **Cancel** button.
 
 ## Non-goals
 
-- Không export database rows, không gộp source NotebookLM, không PDF/HTML/TXT.
-- Không multi-account, không CI/CD tự động.
-- Pipeline Python cũ sẽ bị **xóa toàn bộ sau khi app pass acceptance** (user đã chốt — Phase 7),
-  nên không port thêm tính năng nào của nó ngoài những gì app cần.
+- No database row export, no NotebookLM source merging, no PDF/HTML/TXT.
+- No multi-account, no automated CI/CD.
+- The old Python pipeline will be **fully deleted after the app passes acceptance** (user decided — Phase 7),
+  so no features are ported beyond what the app needs.
 
-## Kiến trúc
+## Architecture
 
 ```
-notion-gui/                  (crate mới, cùng thư mục gốc repo này)
+notion-gui/                  (new crate, same repo root directory)
 ├── Cargo.toml
 └── src/
-    ├── main.rs        (~150 dòng) entry + eframe App + state machine
-    ├── notion_api.rs  (~180 dòng) NotionClient: rate limiter, retry, search_all, fetch_markdown, whoami
-    ├── tree.rs        (~120 dòng) PageNode, build_tree, selection tri-state, descendant count
-    ├── fsname.rs      (~80 dòng)  sanitize, unique_name, RESERVED (port từ Python)
-    ├── export.rs      (~180 dòng) ExportJob + worker thread, progress channel, manifest/report
-    └── ui.rs          (~200 dòng) render panels: token, tree, export controls
+    ├── main.rs        (~150 lines) entry + eframe App + state machine
+    ├── notion_api.rs  (~180 lines) NotionClient: rate limiter, retry, search_all, fetch_markdown, whoami
+    ├── tree.rs        (~120 lines) PageNode, build_tree, tri-state selection, descendant count
+    ├── fsname.rs      (~80 lines)  sanitize, unique_name, RESERVED (ported from Python)
+    ├── export.rs      (~180 lines) ExportJob + worker thread, progress channel, manifest/report
+    └── ui.rs          (~200 lines) render panels: token, tree, export controls
 ```
 
-Mỗi file < 200 dòng (quy tắc modularization của repo). Giao tiếp GUI ↔ worker:
-`std::sync::mpsc` + `Arc<AtomicBool>` cancel flag — KHÔNG dùng async runtime (giảm size/RAM).
+Every file < 200 lines (repo modularization rule). GUI ↔ worker communication:
+`std::sync::mpsc` + `Arc<AtomicBool>` cancel flag — NO async runtime (saves size/RAM).
 
-**Dependencies (đóng băng):** `eframe 0.38`, `egui 0.38`, `rfd 0.18` (folder picker),
+**Dependencies (frozen):** `eframe 0.38`, `egui 0.38`, `rfd 0.18` (folder picker),
 `reqwest 0.13` (default-features off, `json` + `rustls-tls` + `blocking`), `serde 1.0`,
-`serde_json 1.0`. Không tokio, không comrak, không logger ngoài.
+`serde_json 1.0`. No tokio, no comrak, no external logger.
 
 ## Goals
 
 | # | Goal | Priority |
 |---|------|----------|
-| 1 | Export cây `.md` khớp kết quả `export/` hiện tại khi chọn cùng 5 section | P1 |
-| 2 | Resume: chạy lại bỏ qua file đã có, flag export-lại-tất cả | P1 |
-| 3 | Token an toàn: masked, không persist, error 401/403 rõ ràng | P1 |
-| 4 | Binary ≤ 15 MB, RAM idle ≤ 150 MB | P2 |
-| 5 | Tên file tiếng Nhật/Trung/ký tự đặc biệt hợp lệ trên Windows | P1 |
-| 6 | Dọn sạch pipeline Python cũ sau khi app chạy đúng (giữ README) | P2 |
+| 1 | `.md` tree export matching current `export/` results when selecting the same 5 sections | P1 |
+| 2 | Resume: rerun skips existing files, re-export-all flag | P1 |
+| 3 | Token safety: masked, not persisted, clear 401/403 errors | P1 |
+| 4 | Binary ≤ 15 MB, idle RAM ≤ 150 MB | P2 |
+| 5 | Japanese/Chinese/special-character filenames valid on Windows | P1 |
+| 6 | Clean up old Python pipeline after app works correctly (keep README) | P2 |
 
 ## Phases
 
@@ -86,26 +86,26 @@ Mỗi file < 200 dòng (quy tắc modularization của repo). Giao tiếp GUI �
 | 4 | [Phase 4: Export worker](./phase-04-export-worker.md) | Done |
 | 5 | [Phase 5: GUI egui](./phase-05-gui-egui.md) | Done |
 | 6 | [Phase 6: Harden + optimize](./phase-06-harden-and-optimize.md) | Done |
-| 7 | [Phase 7: Dọn dẹp pipeline Python cũ](./phase-07-cleanup.md) | Done |
+| 7 | [Phase 7: Clean up old Python pipeline](./phase-07-cleanup.md) | Done |
 
 ## Success Criteria
 
-- [x] `cargo test` xanh toàn bộ (unit tests fsname/tree/norm_id + export với mock API) — 21/21 pass.
-- [x] Export 5 section gốc ra folder trống → cây file khớp `export/` (đối chiếu word count trong `manifest.json`) — E2E thật 13/12/2026: 120/120 trang khớp word count từng trang (36.805 từ), 0 lệch 0 thiếu.
-- [x] Chạy export lần 2 vào cùng folder → 100% trang skip, không request tải lại — verify bằng unit test `resume_skips_without_api_calls` (mock: 0 API call khi file đã có).
-- [x] Token sai → UI báo "Unauthorized" rõ ràng, app không crash, không ghi token ra đâu — code path 401/403 → `NotionError::Auth` → label đỏ; unit test `error_display_does_not_leak_token`; audit: token không xuất hiện ngoài RAM/header.
-- [x] Trang tên `生成AI 開発 コンサル`, `WebRTC(hospitalia voice support)` ra filename Windows hợp lệ — cả hai nằm trong 5 section E2E, export 0 lỗi.
-- [x] Release build ≤ 15 MB; Task Manager RAM idle ≤ 150 MB; export 120 trang không treo UI, Cancel hoạt động — binary 5.88 MB, RAM 137.4 MB, worker chạy thread riêng (review xác nhận UI không block), Cancel interrupt cả retry sleep (unit test + đóng cửa sổ tự hủy).
-- [x] Sau Phase 7: repo chỉ còn `README.md`, `notion-gui/`, `plans/`; README hướng dẫn dùng app — đã dọn + viết lại README 13/12/2026.
+- [x] `cargo test` fully green (fsname/tree/norm_id unit tests + export with mock API) — 21/21 pass.
+- [x] Export the 5 original sections to an empty folder → file tree matches `export/` (cross-check word counts in `manifest.json`) — real E2E 13/12/2026: 120/120 pages match per-page word count (36,805 words), 0 mismatch 0 missing.
+- [x] Second export run into the same folder → 100% pages skipped, no re-download requests — verified by unit test `resume_skips_without_api_calls` (mock: 0 API calls when files exist).
+- [x] Wrong token → UI shows clear "Unauthorized", app does not crash, token not written anywhere — code path 401/403 → `NotionError::Auth` → red label; unit test `error_display_does_not_leak_token`; audit: token appears nowhere except RAM/headers.
+- [x] Pages named `生成AI 開発 コンサル`, `WebRTC(hospitalia voice support)` produce valid Windows filenames — both are in the 5 E2E sections, export 0 errors.
+- [x] Release build ≤ 15 MB; Task Manager idle RAM ≤ 150 MB; exporting 120 pages does not freeze the UI, Cancel works — binary 5.88 MB, RAM 137.4 MB, worker runs on its own thread (review confirmed UI is not blocked), Cancel interrupts retry sleeps too (unit test + closing the window auto-cancels).
+- [x] After Phase 7: repo only has `README.md`, `notion-gui/`, `plans/`; README documents how to use the app — cleaned up + README rewritten 13/12/2026.
 
-## Rủi ro chính
+## Main risks
 
-| Rủi ro | Tín hiệu broke | Ứng phó |
+| Risk | Broke signal | Response |
 |---|---|---|
-| Tree widget egui bugs với cây sâu/lớn | Render lag, checkbox state loạn | Làm sớm ở Phase 3 kèm test cây 1000 node; fallback: `egui_extras` Table + indent |
-| Endpoint markdown v2 thay đổi | 404/410 khi fetch | Đã kiểm chứng bằng script Python 11/12/2026; nếu đổi → bắt lỗi hiển thị UI, không crash |
-| reqwest blocking + threads gây deadlock progress | UI treo khi export | Worker chỉ gửi event qua channel, không gọi egui context từ thread khác |
+| egui tree widget bugs on deep/large trees | Render lag, chaotic checkbox state | Tackle early in Phase 3 with a 1000-node tree test; fallback: `egui_extras` Table + indent |
+| markdown v2 endpoint changes | 404/410 on fetch | Verified with Python script 11/12/2026; if it changes → catch error, show in UI, no crash |
+| reqwest blocking + threads cause progress deadlock | UI freezes during export | Worker only sends events via channel, never calls egui context from another thread |
 
 ## Unresolved questions
 
-- Không có. (Định dạng: chỉ Markdown; framework: egui; resume: có — đã chốt với user.)
+- None. (Format: Markdown only; framework: egui; resume: yes — confirmed with user.)
