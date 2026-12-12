@@ -65,6 +65,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      # gh release create needs a git checkout to resolve the tag.
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v7
         with:
           path: dist
