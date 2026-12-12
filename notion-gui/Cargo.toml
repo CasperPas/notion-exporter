@@ -5,7 +5,9 @@ edition = "2021"
 description = "Notion workspace tree browser + Markdown exporter (GUI)"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+# clipboard: Ctrl+V/Ctrl+C in text fields (arboard). wayland/x11: windowing
+# on Linux (inert on Windows/macOS). accesskit: screen-reader support.
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "wayland", "x11", "clipboard", "accesskit"] }
 egui = "0.38"
 rfd = "0.18"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "rustls-native-certs", "blocking"] }

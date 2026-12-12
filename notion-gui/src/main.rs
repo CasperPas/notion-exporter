@@ -3,6 +3,9 @@
 //! The pipeline lives in the library crate (`lib.rs`: notion_api, tree,
 //! fsname, export, ui); this binary only adds the eframe app shell.
 
+// GUI app: no console window when launched on Windows.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 use std::sync::Arc;
 
 use eframe::egui;
@@ -35,27 +38,65 @@ impl Drop for NotionApp {
     }
 }
 
-/// Load the first available Windows CJK system font as an extra fallback so
-/// Japanese/Chinese/Korean page titles render. Nothing is embedded in the
-/// binary (keeps the exe small); only one font is loaded (keeps idle RAM low).
-/// Latin/Vietnamese stay covered by the built-in default fonts.
+/// CJK font candidates per platform (first one that exists wins). Nothing is
+/// embedded in the binary (keeps the exe small); only one font is loaded (keeps
+/// idle RAM low). Latin/Vietnamese stay covered by the built-in default fonts.
+fn cjk_font_candidates() -> Vec<std::path::PathBuf> {
+    use std::path::Path;
+    let mut out = Vec::new();
+    #[cfg(target_os = "windows")]
+    {
+        let dir = Path::new(r"C:\Windows\Fonts");
+        for f in ["meiryo.ttc", "msgothic.ttc", "YuGothR.ttc", "malgun.ttf", "mingliub.ttc"] {
+            out.push(dir.join(f));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let dir = Path::new("/System/Library/Fonts");
+        for f in ["Hiragino Sans.ttc", "PingFang.ttc", "STHeiti Light.ttc"] {
+            out.push(dir.join(f));
+        }
+        out.push(Path::new("/Library/Fonts/Arial Unicode.ttf").to_path_buf());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let dirs = [
+            "/usr/share/fonts/opentype/noto",
+            "/usr/share/fonts/truetype/noto",
+            "/usr/share/fonts/truetype/wqy",
+            "/usr/share/fonts/truetype/droid",
+        ];
+        for f in [
+            "NotoSansCJK-Regular.ttc",
+            "NotoSansCJKsc-Regular.otf",
+            "wqy-zenhei.ttc",
+            "DroidSansFallbackFull.ttf",
+            "DroidSansFallback.ttf",
+        ] {
+            for d in dirs {
+                out.push(Path::new(d).join(f));
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        // No known system-font locations: skip the CJK fallback.
+    }
+    out
+}
+
+/// Load the first available CJK system font as an extra fallback so
+/// Japanese/Chinese/Korean page titles render.
 fn install_cjk_fallback(ctx: egui::Context) {
-    const CANDIDATES: &[&str] = &[
-        "meiryo.ttc",   // Japanese (smallest of the common ones)
-        "msgothic.ttc", // Japanese
-        "YuGothR.ttc",  // Japanese
-        "malgun.ttf",   // Korean
-        "mingliub.ttc", // Traditional Chinese
-    ];
-    let dir = std::path::Path::new(r"C:\Windows\Fonts");
-    let Some(file) = CANDIDATES.iter().find(|f| dir.join(f).is_file()) else {
+    let Some(path) = cjk_font_candidates().into_iter().find(|p| p.is_file()) else {
         return;
     };
-    let Ok(bytes) = std::fs::read(dir.join(file)) else {
+    let Ok(bytes) = std::fs::read(&path) else {
         return;
     };
     let mut fonts = egui::FontDefinitions::default();
-    let name = format!("system-cjk-{file}");
+    let name = format!("system-cjk-{}", path.file_name().map(|s| s.to_string_lossy()).unwrap_or_default());
     // index 0 (default) = primary face of a .ttc collection.
     fonts
         .font_data
