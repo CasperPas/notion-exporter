@@ -3,6 +3,7 @@ name = "notion-gui"
 version = "0.1.0"
 edition = "2021"
 description = "Notion workspace tree browser + Markdown exporter (GUI)"
+license = "Apache-2.0"
 
 [dependencies]
 # clipboard: Ctrl+V/Ctrl+C in text fields (arboard). wayland/x11: windowing

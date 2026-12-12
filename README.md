@@ -1,18 +1,20 @@
 # Notion Export GUI
 
-App Rust nhỏ thay thế pipeline Python cũ: dán **Notion PAT** → duyệt cây trang → tick chọn trang/subtree → chọn folder → **Export Markdown**. Binary ~5.9 MB · RAM idle ~137 MB · không cần cài gì thêm (chỉ cần Windows + font hệ thống cho CJK).
+[![Build](https://github.com/CasperPas/notion-exporter/actions/workflows/build.yml/badge.svg)](https://github.com/CasperPas/notion-exporter/actions/workflows/build.yml)
 
-## Tính năng
+Small Rust app that replaces the old Python export pipeline: paste a **Notion PAT** → browse the page tree → tick pages/subtrees → pick a destination folder → **export Markdown**. Binary ~6 MB · idle RAM ~76 MB · no installation needed (Windows + system CJK fonts).
 
-- **Chọn tri-state**: tick cha = chọn cả subtree; hiện `◐` khi chọn một phần; lọc theo tên (tự mở rộng node cha của kết quả khớp).
-- **Export Markdown** qua API chính thức (`GET /pages/{id}/markdown?markdown_version=v2`), cây thư mục lồng theo cấp trang con, tên file an toàn Windows (reserved names, ký tự cấm, ≤120 ký tự, trùng tên → `Tên 2`).
-- **Resume**: chạy lại vào cùng folder sẽ bỏ qua file đã có (>0 byte) mà không gọi API; tick "Export lại tất cả" để tải lại hết.
-- **Chạy nền, không treo UI**: tải danh sách + export chạy thread riêng, có progress bar và nút **Hủy** (hủy ngay cả khi đang chờ retry; đóng cửa sổ = tự hủy).
-- **Bền với rate limit**: throttle ~3 request/giây, tự retry 429 (theo `Retry-After`) và 5xx, tối đa 5 lần.
-- Trang quá dài bị cắt (>20.000 block) tự fetch bù qua `unknown_block_ids`; thiếu tiêu đề thì thêm `# <tên trang>`; database rows mặc định bỏ qua (có hiện số đã bỏ qua).
-- Font Nhật/Trung/Hàn fallback từ font hệ thống Windows (Meiryo/Malgun/...), không nhúng vào binary.
+## Features
 
-## Build & chạy
+- **Tri-state selection**: ticking a parent selects its whole subtree; `◐` marks a partial selection; name filtering auto-expands ancestors of matches.
+- **Markdown export** via the official API (`GET /pages/{id}/markdown?markdown_version=v2`), folder tree mirrors the page hierarchy, Windows-safe filenames (reserved names, forbidden characters, ≤120 chars, duplicates become `Name 2`).
+- **Resume**: re-running into the same folder skips existing (>0-byte) files with zero API calls; tick **Re-export all** to re-download everything.
+- **UI never blocks**: page listing and export run on background threads with a progress bar and a **Cancel** button (cancel interrupts retry backoffs; closing the window cancels too).
+- **Rate-limit friendly**: ~3 requests/s throttle, automatic retries on 429 (honoring `Retry-After`) and 5xx, up to 5 attempts.
+- Oversized pages (>20,000 blocks) fetch missing blocks through `unknown_block_ids`; a `# <title>` heading is prepended when missing; database rows are skipped by default (the skipped count is shown).
+- Japanese/Chinese/Korean titles render via a system-font fallback (Windows: Meiryo/Malgun/…; macOS: Hiragino/PingFang; Linux: Noto/WQY/Droid) — nothing is embedded in the binary.
+
+## Build & run
 
 ```powershell
 cd notion-gui
@@ -20,41 +22,47 @@ cargo build --release
 # → notion-gui\target\release\notion-gui.exe
 ```
 
-Cần [Rust toolchain](https://rustup.rs) (đã test với cargo 1.100). Chạy: double-click exe hoặc `.\target\release\notion-gui.exe`.
+Requires a [Rust toolchain](https://rustup.rs) (tested with cargo 1.100). Run: double-click the exe or `.\target\release\notion-gui.exe`.
 
-## Cách dùng
+Prebuilt binaries for Windows, macOS (arm64 + x86_64) and Linux are attached to every run of the **Build** Actions workflow.
 
-1. Dán PAT (`ntn_...` hoặc `secret_...`) → **Kết nối** (kiểm tra token qua `/users/me`).
-2. **Tải danh sách trang** — quét toàn bộ trang token thấy được (phân trang, ~3 req/s).
-3. Tick chọn trang/subtree (hoặc **Chọn tất cả** / **Bỏ chọn**). Số trang đã chọn hiện bên cạnh.
-4. **Folder đích** → **Chọn…** (hoặc gõ đường dẫn) → **Export**.
-5. Xem progress + log ở panel dưới; folder đích luôn có `manifest.json` + `report.md`.
+## Usage
 
-Export lại nhiều lần vào cùng folder là an toàn — file cũ không mất (không ghi đè trừ khi tick "Export lại tất cả").
+1. Paste a PAT (`ntn_...` or `secret_...`) → **Connect** (verifies the token via `/users/me`).
+2. **Load pages** — scans every page visible to the token (paginated, ~3 req/s).
+3. Tick pages/subtrees (or **Select all** / **Clear**). The selected count is shown next to the filter.
+4. **Destination folder** → **Browse…** (or type a path) → **Export**.
+5. Watch progress + log in the bottom panel; the destination always gets a `manifest.json` + `report.md`.
 
-## Bảo mật
+Re-exporting into the same folder is safe — nothing is overwritten unless **Re-export all** is ticked.
 
-- Token chỉ nằm **trong RAM**, ô nhập dạng password, không ghi file/log, không xuất hiện trong error message.
-- PAT có toàn bộ quyền của tài khoản — **revoke token trong Notion → Settings → Developer connections sau khi dùng xong**.
+## Security
 
-## Phát triển
+- The token lives **in RAM only**: masked field, never logged, never persisted, never part of error messages.
+- A PAT carries your account's full permissions — **revoke it in Notion → Settings → Developer connections when you're done**.
+
+## Development
 
 ```powershell
 cd notion-gui
-cargo test                                  # 21 unit test (tree, filename, export worker, API)
-$env:NOTION_E2E='1'; cargo test --test e2e -- --nocapture   # E2E thật (cần notion-token.txt ở thư mục cha)
+cargo test                                  # 21 unit tests (tree, filenames, export worker, API)
+$env:NOTION_E2E='1'; cargo test --test e2e -- --nocapture   # live E2E (needs ../notion-token.txt)
 cargo clippy --all-targets                  # lint
 ```
 
-Cấu trúc (`src/`, mỗi module <200 dòng):
+Structure (`src/`, small modules):
 
-| Module | Nhiệm vụ |
+| Module | Role |
 |---|---|
-| `main.rs` | eframe app shell + font CJK fallback + hủy khi đóng cửa sổ |
-| `ui.rs` | panel egui: token, cây trang tri-state, hàng export, poll channel |
-| `notion_api.rs` | HTTP client: rate limit, retry, parse trang, splice block thiếu |
-| `tree.rs` | cây trang + chọn tri-state + dựng rừng export |
-| `export.rs` | worker export: resume, cancel, ghi `.part`+rename, manifest/report |
-| `fsname.rs` | sanitize + unique_name kiểu Windows |
+| `main.rs` | eframe app shell + per-OS CJK font fallback + cancel on window close |
+| `ui.rs` | egui panels: token bar, tri-state page tree, export row, channel polling |
+| `notion_api.rs` | HTTP client: rate limit, retries, page parsing, missing-block splice |
+| `tree.rs` | page tree + tri-state selection + export forest building |
+| `export.rs` | export worker: resume, cancel, `.part`+rename writes, manifest/report |
+| `fsname.rs` | Windows-style filename sanitize + unique_name |
 
-Lịch sử pipeline Python cũ (export/NotebookLM grouping) đã được thay thế hoàn toàn và xóa theo chốt ngày 13/12/2026; quy trình cũ tham khảo thêm trong `plans/261212-1635-notion-export-gui/`.
+The old Python pipeline (export + NotebookLM grouping) was fully replaced and removed (2026-12-13); the historical plan lives in `plans/261212-1635-notion-export-gui/`.
+
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE).
