@@ -11,6 +11,9 @@ use std::sync::Arc;
 use eframe::egui;
 use notion_gui::ui;
 
+/// Window/taskbar icon: 256x256 RGBA pixels, generated from assets/app-icon.png.
+const APP_ICON_RGBA: &[u8] = include_bytes!("../assets/app-icon.rgba");
+
 /// Top-level application state shared by the UI and background threads.
 pub struct NotionApp {
     pub inner: ui::AppState,
@@ -111,7 +114,12 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([900.0, 640.0])
-            .with_min_inner_size([700.0, 500.0]),
+            .with_min_inner_size([700.0, 500.0])
+            .with_icon(egui::IconData {
+                rgba: APP_ICON_RGBA.to_vec(),
+                width: 256,
+                height: 256,
+            }),
         ..Default::default()
     };
     eframe::run_native(
