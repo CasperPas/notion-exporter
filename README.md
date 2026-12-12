@@ -1,5 +1,6 @@
 # Notion Export GUI
 
+[![Release](https://img.shields.io/github/v/release/CasperPas/notion-exporter?label=release)](https://github.com/CasperPas/notion-exporter/releases/latest)
 [![Build](https://github.com/CasperPas/notion-exporter/actions/workflows/build.yml/badge.svg)](https://github.com/CasperPas/notion-exporter/actions/workflows/build.yml)
 
 Small Rust app that replaces the old Python export pipeline: paste a **Notion PAT** → browse the page tree → tick pages/subtrees → pick a destination folder → **export Markdown**. Binary ~6 MB · idle RAM ~76 MB · no installation needed (Windows + system CJK fonts).
@@ -25,6 +26,8 @@ cargo build --release
 Requires a [Rust toolchain](https://rustup.rs) (tested with cargo 1.100). Run: double-click the exe or `.\target\release\notion-gui.exe`.
 
 Prebuilt binaries for Windows, macOS (arm64 + x86_64) and Linux are attached to every run of the **Build** Actions workflow.
+
+Cutting a release: `git tag v0.2.0 && git push origin v0.2.0` — CI builds all four binaries and publishes a GitHub Release automatically (tags with a suffix like `v0.2.0-rc1` are marked as prereleases).
 
 ## Usage
 

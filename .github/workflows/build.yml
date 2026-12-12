@@ -3,6 +3,7 @@ name: Build
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 env:
@@ -55,3 +56,38 @@ jobs:
         with:
           name: ${{ matrix.art }}
           path: dist/
+
+  # Pushing a v* tag packages the four binaries into a GitHub Release.
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+
+      - name: Package per-platform archives
+        run: |
+          set -euo pipefail
+          V="${GITHUB_REF_NAME}"
+          cd dist
+          zip -j "notion-gui-$V-windows-x86_64.zip" notion-gui-windows-x86_64/notion-gui.exe
+          tar -czf "notion-gui-$V-macos-arm64.tar.gz"   -C notion-gui-macos-arm64 notion-gui
+          tar -czf "notion-gui-$V-macos-x86_64.tar.gz"  -C notion-gui-macos-x86_64 notion-gui
+          tar -czf "notion-gui-$V-linux-x86_64.tar.gz"  -C notion-gui-linux-x86_64 notion-gui
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          V="${GITHUB_REF_NAME}"
+          flags=()
+          # "v1.2.3-rc1"-style tags become prereleases.
+          case "$V" in *-*) flags+=(--prerelease);; esac
+          gh release create "$V" \
+            dist/notion-gui-"$V"-*.zip dist/notion-gui-"$V"-*.tar.gz \
+            --title "$V" --generate-notes "${flags[@]}"
