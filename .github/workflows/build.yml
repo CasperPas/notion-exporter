@@ -21,7 +21,7 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, art: notion-gui-windows-x86_64 }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # winit's Wayland backend links libwayland at build time; X11 (x11rb)
       # loads at runtime, so only wayland needs a dev package here.
@@ -51,7 +51,7 @@ jobs:
             cp notion-gui/target/${{ matrix.target }}/release/notion-gui dist/
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.art }}
           path: dist/
