@@ -1,0 +1,57 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, art: notion-gui-linux-x86_64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, art: notion-gui-macos-arm64 }
+          # Intel macOS: cross-compiled on the arm64 runner (same SDK, both stds).
+          - { os: macos-latest, target: x86_64-apple-darwin, art: notion-gui-macos-x86_64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, art: notion-gui-windows-x86_64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # winit's Wayland backend links libwayland at build time; X11 (x11rb)
+      # loads at runtime, so only wayland needs a dev package here.
+      - name: Install Linux link deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: notion-gui
+
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }}
+        working-directory: notion-gui
+
+      - name: Collect binary
+        shell: bash
+        run: |
+          mkdir dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp notion-gui/target/${{ matrix.target }}/release/notion-gui.exe dist/
+          else
+            cp notion-gui/target/${{ matrix.target }}/release/notion-gui dist/
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.art }}
+          path: dist/
