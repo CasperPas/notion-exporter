@@ -10,6 +10,51 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Decides whether this push should produce a release:
+  #   - tag v* push -> always (release this tag; manual or version-bump driven)
+  #   - main push   -> only when notion-gui/Cargo.toml `version` is newer than
+  #                    the newest stable v* tag and no release for it exists.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      version: ${{ steps.decide.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # full history so all tags are available
+
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          V=""
+          if [[ "$GITHUB_REF" == "refs/tags/"* ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          elif [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            V=$(sed -nE 's/^version = "([^"]+)".*/\1/p' notion-gui/Cargo.toml | head -1)
+            latest=$(git tag -l 'v[0-9]*' | grep -v -- '-' | sed 's/^v//' | sort -V | tail -1 || true)
+            if [[ -n "$latest" ]]; then
+              # keep V only when it sorts strictly after the newest stable tag
+              if [[ "$V" == "$latest" ]] || \
+                 [[ "$(printf '%s\n%s\n' "$latest" "$V" | sort -V | head -1)" != "$V" ]]; then
+                V=""
+              fi
+            fi
+            # idempotence: skip when a release for this version already exists
+            if [[ -n "$V" ]] && gh release view "v$V" >/dev/null 2>&1; then
+              V=""
+            fi
+          fi
+          if [[ -n "$V" ]]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$V" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
     strategy:
       fail-fast: false
@@ -57,10 +102,12 @@ jobs:
           name: ${{ matrix.art }}
           path: dist/
 
-  # Pushing a v* tag packages the four binaries into a GitHub Release.
+  # Packages the four binaries into a GitHub Release. Runs for tag pushes and,
+  # when plan says so, for version bumps on main (then it also creates the tag;
+  # GITHUB_TOKEN tag pushes never re-trigger workflows, so this cannot loop).
   release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [plan, build]
+    if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -73,24 +120,36 @@ jobs:
           path: dist
 
       - name: Package per-platform archives
+        env:
+          V: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          V="${GITHUB_REF_NAME}"
           cd dist
           zip -j "notion-gui-$V-windows-x86_64.zip" notion-gui-windows-x86_64/notion-gui.exe
           tar -czf "notion-gui-$V-macos-arm64.tar.gz"   -C notion-gui-macos-arm64 notion-gui
           tar -czf "notion-gui-$V-macos-x86_64.tar.gz"  -C notion-gui-macos-x86_64 notion-gui
           tar -czf "notion-gui-$V-linux-x86_64.tar.gz"  -C notion-gui-linux-x86_64 notion-gui
 
-      - name: Create release
+      - name: Create release (and tag on version bumps)
         env:
           GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          V="${GITHUB_REF_NAME}"
-          flags=()
-          # "v1.2.3-rc1"-style tags become prereleases.
-          case "$V" in *-*) flags+=(--prerelease);; esac
-          gh release create "$V" \
-            dist/notion-gui-"$V"-*.zip dist/notion-gui-"$V"-*.tar.gz \
-            --title "$V" --generate-notes "${flags[@]}"
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "release v$V already exists - skipping creation"
+          else
+            flags=()
+            # "v1.2.3-rc1"-style versions become prereleases.
+            case "$V" in *-*) flags+=(--prerelease);; esac
+            gh release create "v$V" \
+              dist/notion-gui-"v$V"-*.zip dist/notion-gui-"v$V"-*.tar.gz \
+              --title "v$V" --generate-notes "${flags[@]}"
+          fi
+          # Version-bump path: tag the commit that was just released.
+          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
+            if ! git ls-remote --tags origin "refs/tags/v$V" | grep -q .; then
+              git tag "v$V"
+              git push origin "v$V"
+            fi
+          fi

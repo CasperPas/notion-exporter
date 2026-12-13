@@ -27,7 +27,7 @@ Requires a [Rust toolchain](https://rustup.rs) (tested with cargo 1.100). Run: d
 
 Prebuilt binaries for Windows, macOS (arm64 + x86_64) and Linux are attached to every run of the **Build** Actions workflow.
 
-Cutting a release: `git tag v0.2.0 && git push origin v0.2.0` — CI builds all four binaries and publishes a GitHub Release automatically (tags with a suffix like `v0.2.0-rc1` are marked as prereleases).
+Releases happen automatically: when `version` in `notion-gui/Cargo.toml` is newer than the newest `v*` tag, the build for that push on `main` creates the tag and publishes a GitHub Release with all four binaries (a version with a suffix like `0.2.0-rc1` becomes a prerelease). Manual tags (`git tag v0.2.0 && git push origin v0.2.0`) work too.
 
 ## Usage
 
