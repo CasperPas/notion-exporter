@@ -183,14 +183,9 @@ jobs:
             flags=()
             # "v1.2.3-rc1"-style versions become prereleases.
             case "$V" in *-*) flags+=(--prerelease);; esac
+            # --target pins the auto-created tag to the released commit
+            # (gh would otherwise default it to the default branch tip).
             gh release create "v$V" \
               dist/notion-gui-"$V"-*.zip dist/notion-gui-"$V"-*.tar.gz \
-              --title "v$V" --notes-file "$notes" "${flags[@]}"
-          fi
-          # Version-bump path: tag the commit that was just released.
-          if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
-            if ! git ls-remote --tags origin "refs/tags/v$V" | grep -q .; then
-              git tag "v$V"
-              git push origin "v$V"
-            fi
+              --title "v$V" --notes-file "$notes" --target "$GITHUB_SHA" "${flags[@]}"
           fi
