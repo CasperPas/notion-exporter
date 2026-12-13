@@ -11,11 +11,14 @@ use std::sync::Arc;
 use egui::{Context, RichText};
 
 use crate::export::{self, Event, Stats};
-use crate::notion_api::{NotionApi, NotionClient, NotionError, NotionPage};
+use crate::load;
+use crate::notion_api::{NotionClient, NotionError};
 use crate::tree::{ExportPage, NodeState, TreeModel};
-use crate::untitled;
 
 pub(crate) enum LoadEvent {
+    /// `found` = pages seen so far (search exposes no total); `(done, total)`
+    /// = untitled-page previews finished.
+    Progress { found: usize, done: usize, total: usize },
     Done(TreeModel, usize), // tree + database-rows skipped
     Err(String),
 }
@@ -38,6 +41,9 @@ pub struct AppState {
     pub(crate) loading: bool,
     pub(crate) load_rx: Option<Receiver<LoadEvent>>,
     pub(crate) load_error: Option<String>,
+    pub(crate) load_found: usize,
+    pub(crate) load_done: usize,
+    pub(crate) load_total: usize,
     pub(crate) db_rows_skipped: usize,
     pub(crate) filter: String,
     // Export
@@ -104,6 +110,11 @@ fn poll(app: &mut AppState, ctx: &Context) {
     }
     for ev in load_events {
         match ev {
+            LoadEvent::Progress { found, done, total } => {
+                app.load_found = found;
+                app.load_done = done;
+                app.load_total = total;
+            }
             LoadEvent::Done(tree, db) => {
                 app.loading = false;
                 app.tree = Some(tree);
@@ -181,28 +192,28 @@ fn start_load(app: &mut AppState) {
     let (tx, rx) = channel();
     app.loading = true;
     app.load_rx = Some(rx);
+    app.load_found = 0;
+    app.load_done = 0;
+    app.load_total = 0;
     std::thread::spawn(move || {
-        let result = (|| -> Result<(TreeModel, usize), NotionError> {
-            let mut client = NotionClient::new(token)?;
-            let pages: Vec<NotionPage> = client.search_all_pages()?;
-            let db_rows = pages.iter().filter(|p| p.is_db_row).count();
-            let doc_pages: Vec<NotionPage> =
-                pages.into_iter().filter(|p| !p.is_db_row).collect();
-            let mut tree = TreeModel::build(&doc_pages);
-            // Untitled pages get a short content snippet as their tree label
-            // (one throttled fetch each; failures just keep the fallback).
-            let untitled: Vec<usize> = (0..tree.nodes.len())
-                .filter(|i| tree.nodes[*i].title.is_empty())
-                .collect();
-            for i in untitled {
-                let id = tree.nodes[i].id.clone();
-                if let Ok(md) = client.fetch_markdown(&id) {
-                    let _ = client.take_warnings(); // load-time splices are cosmetic
-                    tree.set_preview(i, untitled::snippet(&md, 48));
-                }
+        let client = match NotionClient::new(token) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tx.send(LoadEvent::Err(err_string(e)));
+                return;
             }
-            Ok((tree, db_rows))
-        })();
+        };
+        let result = load::load_workspace(client, |p| {
+            let ev = match p {
+                load::LoadProgress::Found(found) => {
+                    LoadEvent::Progress { found, done: 0, total: 0 }
+                }
+                load::LoadProgress::Preview { done, total } => {
+                    LoadEvent::Progress { found: 0, done, total }
+                }
+            };
+            let _ = tx.send(ev);
+        });
         let ev = match result {
             Ok((tree, db)) => LoadEvent::Done(tree, db),
             Err(e) => LoadEvent::Err(err_string(e)),
@@ -289,11 +300,29 @@ fn top_panel(app: &mut AppState, ui: &mut egui::Ui) {
                 {
                     start_load(app);
                 }
-                if app.loading {
-                    ui.spinner();
-                }
             });
         });
+        if app.loading {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                if app.load_total == 0 {
+                    // Search phase: cursor pagination exposes no total, so we
+                    // can only report the running count honestly.
+                    ui.label(format!("Searching pages… found {}", app.load_found));
+                } else {
+                    ui.label(format!(
+                        "Page previews ({}/{})",
+                        app.load_done, app.load_total
+                    ));
+                    ui.add(
+                        egui::ProgressBar::new(
+                            app.load_done as f32 / app.load_total.max(1) as f32,
+                        )
+                        .desired_width(240.0),
+                    );
+                }
+            });
+        }
         if let Some(e) = &app.load_error {
             ui.colored_label(egui::Color32::RED, e);
         }

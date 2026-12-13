@@ -3,6 +3,7 @@
 
 pub mod export;
 pub mod fsname;
+pub mod load;
 pub mod notion_api;
 pub mod tree;
 pub mod ui;

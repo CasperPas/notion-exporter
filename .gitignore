@@ -1,0 +1,2 @@
+# Local secret used by the live E2E test — never commit it.
+notion-token.txt
