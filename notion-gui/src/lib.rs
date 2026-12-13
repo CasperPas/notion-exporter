@@ -6,3 +6,4 @@ pub mod fsname;
 pub mod notion_api;
 pub mod tree;
 pub mod ui;
+pub mod untitled;

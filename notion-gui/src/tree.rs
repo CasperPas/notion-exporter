@@ -215,11 +215,9 @@ impl TreeModel {
             let node = &model.nodes[i];
             ExportPage {
                 id: node.id.clone(),
-                title: if node.title.is_empty() {
-                    format!("untitled-{}", node.id.chars().take(8).collect::<String>())
-                } else {
-                    node.title.clone()
-                },
+                // Empty title = untitled page; export.rs names it from the
+                // content (snippet, fallback id, or skip when blank).
+                title: node.title.clone(),
                 children: descendants(model, i),
             }
         }

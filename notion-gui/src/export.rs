@@ -16,6 +16,7 @@ use serde::Serialize;
 use crate::fsname::{sanitize, unique_name};
 use crate::notion_api::NotionApi;
 use crate::tree::ExportPage;
+use crate::untitled;
 
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -32,6 +33,8 @@ pub enum Event {
 pub struct Stats {
     pub written: usize,
     pub skipped: usize,
+    /// Untitled pages whose content was blank — dropped without a file.
+    pub empty: usize,
     pub words: usize,
     pub failures: Vec<(String, String)>,
 }
@@ -82,53 +85,24 @@ pub fn run<A: NotionApi>(
             break;
         }
         let node = frame.page;
-        let title = if node.title.is_empty() {
-            format!("untitled-{}", node.id.chars().take(8).collect::<String>())
-        } else {
-            node.title.clone()
-        };
-        let base = sanitize(&title, &format!("untitled-{}", node.id.chars().take(8).collect::<String>()));
-        let file_stem = {
-            let (files, _dirs) = taken.entry(frame.dir.clone()).or_default();
-            unique_name(&base, files)
-        };
-        let path = frame.dir.join(format!("{file_stem}.md"));
+        let fallback = untitled::fallback(&node.id);
+        let titled = !node.title.is_empty();
 
-        if !force && path.is_file() && fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false) {
-            // Resume: count words from the existing file, no API call.
-            let existing = fs::read_to_string(&path).unwrap_or_default();
-            let w = words_of(&existing);
-            stats.skipped += 1;
-            stats.words += w;
-            manifest.push(entry(node, &path, out, w, frame.depth));
-            // Clean a stale .part left by a crashed earlier run.
-            let _ = fs::remove_file(path.with_extension("md.part"));
-            let _ = tx.send(Event::Page { path: rel(&path, out), words: w, skipped: true });
-        } else {
+        // Untitled pages can only be named after seeing their content: blank
+        // pages are dropped, the rest take a snippet of their text. The fetch
+        // is kept for the write step, so the page is never requested twice.
+        let mut fetched = None;
+        let mut blank = false;
+        if !titled {
             match api.fetch_markdown(&node.id) {
-                Ok(mut md) => {
-                    // Surface any non-fatal block-splice warnings in the log.
+                Ok(md) => {
                     for w in api.take_warnings() {
-                        let _ = tx.send(Event::Warn { title: title.clone(), message: w });
+                        let _ = tx.send(Event::Warn { title: fallback.clone(), message: w });
                     }
-                    if !md.trim_start().starts_with(&format!("# {title}")) {
-                        md = format!("# {title}\n\n{md}");
-                    }
-                    let part = path.with_extension("md.part");
-                    match write_atomic(&part, &path, &md) {
-                        Ok(()) => {
-                            let w = words_of(&md);
-                            stats.written += 1;
-                            stats.words += w;
-                            manifest.push(entry(node, &path, out, w, frame.depth));
-                            let _ = tx.send(Event::Page { path: rel(&path, out), words: w, skipped: false });
-                        }
-                        Err(e) => {
-                            // Disk full / permissions / bad out_dir: report, keep going.
-                            let msg = format!("write failed: {e}");
-                            stats.failures.push((title.clone(), msg.clone()));
-                            let _ = tx.send(Event::Failed { title: title.clone(), error: msg });
-                        }
+                    if untitled::is_blank(&md) {
+                        blank = true;
+                    } else {
+                        fetched = Some(md);
                     }
                 }
                 Err(e) => {
@@ -136,12 +110,84 @@ pub fn run<A: NotionApi>(
                         break; // user cancelled mid-request; not a page failure
                     }
                     let msg = e.to_string();
-                    stats.failures.push((title.clone(), msg.clone()));
-                    let _ = tx.send(Event::Failed { title, error: msg });
+                    stats.failures.push((fallback.clone(), msg.clone()));
+                    let _ = tx.send(Event::Failed { title: fallback.clone(), error: msg });
                     // Python parity: a failed page skips its whole subtree.
                     done += 1;
                     let _ = tx.send(Event::Progress { done, total });
                     continue;
+                }
+            }
+        }
+
+        let title = if titled {
+            node.title.clone()
+        } else if let Some(md) = &fetched {
+            untitled::snippet(md, 48).unwrap_or_else(|| fallback.clone())
+        } else {
+            fallback.clone() // blank page: only used for the child folder
+        };
+        let base = sanitize(&title, &fallback);
+        let file_stem = {
+            let (files, _dirs) = taken.entry(frame.dir.clone()).or_default();
+            unique_name(&base, files)
+        };
+        let path = frame.dir.join(format!("{file_stem}.md"));
+
+        if blank {
+            // Nothing to write; children (if any) still export below.
+            stats.empty += 1;
+            let _ = tx.send(Event::Warn { title: fallback, message: "blank page - skipped".into() });
+        } else if !force && path.is_file() && fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false) {
+            // Resume: count words from the existing file. (An untitled page
+            // may cost the fetch above — its name is only known afterwards.)
+            let existing = fs::read_to_string(&path).unwrap_or_default();
+            let w = words_of(&existing);
+            stats.skipped += 1;
+            stats.words += w;
+            manifest.push(entry(node, &title, &path, out, w, frame.depth));
+            // Clean a stale .part left by a crashed earlier run.
+            let _ = fs::remove_file(path.with_extension("md.part"));
+            let _ = tx.send(Event::Page { path: rel(&path, out), words: w, skipped: true });
+        } else {
+            let mut md = match fetched {
+                Some(md) => md,
+                None => match api.fetch_markdown(&node.id) {
+                    Ok(md) => md,
+                    Err(e) => {
+                        if matches!(e, crate::notion_api::NotionError::Cancelled) {
+                            break; // user cancelled mid-request; not a page failure
+                        }
+                        let msg = e.to_string();
+                        stats.failures.push((title.clone(), msg.clone()));
+                        let _ = tx.send(Event::Failed { title: title.clone(), error: msg });
+                        done += 1;
+                        let _ = tx.send(Event::Progress { done, total });
+                        continue;
+                    }
+                },
+            };
+            // Surface any non-fatal block-splice warnings in the log.
+            for w in api.take_warnings() {
+                let _ = tx.send(Event::Warn { title: title.clone(), message: w });
+            }
+            if !md.trim_start().starts_with(&format!("# {title}")) {
+                md = format!("# {title}\n\n{md}");
+            }
+            let part = path.with_extension("md.part");
+            match write_atomic(&part, &path, &md) {
+                Ok(()) => {
+                    let w = words_of(&md);
+                    stats.written += 1;
+                    stats.words += w;
+                    manifest.push(entry(node, &title, &path, out, w, frame.depth));
+                    let _ = tx.send(Event::Page { path: rel(&path, out), words: w, skipped: false });
+                }
+                Err(e) => {
+                    // Disk full / permissions / bad out_dir: report, keep going.
+                    let msg = format!("write failed: {e}");
+                    stats.failures.push((title.clone(), msg.clone()));
+                    let _ = tx.send(Event::Failed { title: title.clone(), error: msg });
                 }
             }
         }
@@ -184,10 +230,10 @@ fn count_pages(pages: &[ExportPage]) -> usize {
     pages.iter().map(|p| 1 + count_pages(&p.children)).sum()
 }
 
-fn entry(page: &ExportPage, path: &Path, out: &Path, words: usize, depth: usize) -> ManifestEntry {
+fn entry(page: &ExportPage, title: &str, path: &Path, out: &Path, words: usize, depth: usize) -> ManifestEntry {
     ManifestEntry {
         id: page.id.clone(),
-        title: page.title.clone(),
+        title: title.to_string(),
         path: rel(path, out),
         words,
         depth,
@@ -222,10 +268,15 @@ fn write_reports(out: &Path, manifest: &[ManifestEntry], stats: &Stats, total: u
         format!("- pages selected: {total}"),
         format!("- files written: {}", stats.written),
         format!("- files skipped (already present): {}", stats.skipped),
+    ];
+    if stats.empty > 0 {
+        report.push(format!("- blank untitled pages skipped: {}", stats.empty));
+    }
+    report.extend([
         format!("- total words: {}", stats.words),
         format!("- failures: {}", stats.failures.len()),
         String::new(),
-    ];
+    ]);
     for (title, err) in &stats.failures {
         report.push(format!("- FAILED: {title}: {err}"));
     }
@@ -359,6 +410,70 @@ mod tests {
         run(&mut api, &dir, &pages, false, &AtomicBool::new(false), tx);
         assert!(dir.join("Same.md").is_file());
         assert!(dir.join("Same 2.md").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untitled_page_takes_a_content_snippet() {
+        let dir = std::env::temp_dir().join(format!("ng-test-untitled-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut api = MockApi::new().with("u1", "Buy groceries and walk the dog");
+        let pages = vec![page("u1", "", vec![])];
+        let (tx, _rx) = channel();
+        let stats = run(&mut api, &dir, &pages, false, &AtomicBool::new(false), tx);
+        assert_eq!(stats.written, 1);
+        assert_eq!(stats.empty, 0);
+        assert!(dir.join("Buy groceries and walk the dog.md").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blank_untitled_page_is_skipped_but_children_export() {
+        let dir = std::env::temp_dir().join(format!("ng-test-blank-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut api = MockApi::new().with("b1", "child content");
+        // Untitled blank parent, id "u2..." -> fallback folder "untitled-u2".
+        let pages = vec![page("u2", "", vec![page("b1", "Child", vec![])])];
+        let (tx, rx) = channel();
+        let stats = run(&mut api, &dir, &pages, false, &AtomicBool::new(false), tx);
+        assert_eq!(stats.written, 1);
+        assert_eq!(stats.empty, 1);
+        assert!(!dir.join("untitled-u2.md").exists(), "blank page writes no file");
+        assert!(dir.join("untitled-u2").join("Child.md").is_file(), "children still export");
+        let events: Vec<Event> = rx.try_iter().collect();
+        assert!(events.iter().any(|e| matches!(e, Event::Warn { message, .. } if message.contains("blank"))));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untitled_page_without_text_falls_back_to_id() {
+        let dir = std::env::temp_dir().join(format!("ng-test-imgonly-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut api = MockApi::new().with("img123456789", "![photo](photo.png)");
+        let pages = vec![page("img123456789", "", vec![])];
+        let (tx, _rx) = channel();
+        let stats = run(&mut api, &dir, &pages, false, &AtomicBool::new(false), tx);
+        assert_eq!(stats.written, 1, "image-only pages are not blank");
+        assert!(dir.join("untitled-img12345.md").is_file());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untitled_resume_skips_without_rewriting() {
+        let dir = std::env::temp_dir().join(format!("ng-test-untitled-resume-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let pages = vec![page("r1", "", vec![])];
+        let (tx, _rx) = channel();
+        let mut api = MockApi::new().with("r1", "Plan for the week");
+        let s1 = run(&mut api, &dir, &pages, false, &AtomicBool::new(false), tx.clone());
+        assert_eq!(s1.written, 1);
+        assert!(dir.join("Plan for the week.md").is_file());
+        // Second run: the name is re-derived (one fetch), then the existing
+        // file is detected and counted as skipped.
+        let s2 = run(&mut api, &dir, &pages, false, &AtomicBool::new(false), tx);
+        assert_eq!(s2.skipped, 1);
+        assert_eq!(s2.written, 0);
+        assert_eq!(api.calls, 2);
         let _ = fs::remove_dir_all(&dir);
     }
 }

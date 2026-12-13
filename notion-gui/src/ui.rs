@@ -144,11 +144,13 @@ fn poll(app: &mut AppState, ctx: &Context) {
 }
 
 fn format_summary(stats: &Stats, cancelled: bool) -> String {
+    let empty = if stats.empty > 0 { format!(", empty: {}", stats.empty) } else { String::new() };
     format!(
-        "{} — written: {} files, skipped: {}, words: {}, errors: {}",
+        "{} — written: {} files, skipped: {}{}, words: {}, errors: {}",
         if cancelled { "Cancelled" } else { "Done" },
         stats.written,
         stats.skipped,
+        empty,
         stats.words,
         stats.failures.len()
     )
