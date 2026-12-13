@@ -113,8 +113,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      # gh release create needs a git checkout to resolve the tag.
+      # gh release create needs a git checkout to resolve the tag; full
+      # depth so the previous release tag is available for the notes.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v7
         with:
@@ -140,12 +143,49 @@ jobs:
           if gh release view "v$V" >/dev/null 2>&1; then
             echo "release v$V already exists - skipping creation"
           else
+            # Build grouped release notes from the commits since the last
+            # stable tag (gh --generate-notes only yields a compare link for
+            # direct pushes to main).
+            prev=$(git tag -l 'v[0-9]*' | grep -v -- '-' | grep -v "^v$V$" | sort -V | tail -1 || true)
+            notes=$(mktemp)
+            {
+              echo "## What's changed"
+              echo
+              if [[ -z "$prev" ]]; then
+                echo "First release."
+              else
+                commits=$(git log --no-merges --format='%s|%h' "$prev..HEAD")
+                types=(feat fix perf refactor ci docs test chore)
+                titles=("Features" "Bug fixes" "Performance" "Refactoring" "CI" "Documentation" "Tests" "Chores")
+                for i in "${!types[@]}"; do
+                  t="${types[$i]}"
+                  items=$(printf '%s\n' "$commits" \
+                    | grep -E "^${t}(\([^)]*\))?!?:" \
+                    | sed -E "s/^${t}(\([^)]*\))?!?:[[:space:]]*(.*)\|([0-9a-f]+)$/  - \2 (\3)/" || true)
+                  if [[ -n "$items" ]]; then
+                    echo "**${titles[$i]}**"
+                    echo
+                    echo "$items"
+                    echo
+                  fi
+                done
+                others=$(printf '%s\n' "$commits" \
+                  | grep -vE '^(feat|fix|perf|refactor|ci|docs|test|chore)(\([^)]*\))?!?:' || true)
+                if [[ -n "$others" ]]; then
+                  echo "**Other**"
+                  echo
+                  printf '%s\n' "$others" | sed -E 's/(.*)\|([0-9a-f]+)$/  - \1 (\2)/'
+                  echo
+                fi
+                echo "**Full Changelog**: https://github.com/CasperPas/notion-exporter/compare/${prev}...v${V}"
+              fi
+            } > "$notes"
             flags=()
             # "v1.2.3-rc1"-style versions become prereleases.
             case "$V" in *-*) flags+=(--prerelease);; esac
             gh release create "v$V" \
               dist/notion-gui-"$V"-*.zip dist/notion-gui-"$V"-*.tar.gz \
-              --title "v$V" --generate-notes "${flags[@]}"
+              --title "v$V" --notes-file "$notes" "${flags[@]}"
           fi
           # Version-bump path: tag the commit that was just released.
           if [[ "$GITHUB_REF" == "refs/heads/main" ]]; then
