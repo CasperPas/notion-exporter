@@ -144,7 +144,7 @@ jobs:
             # "v1.2.3-rc1"-style versions become prereleases.
             case "$V" in *-*) flags+=(--prerelease);; esac
             gh release create "v$V" \
-              dist/notion-gui-"v$V"-*.zip dist/notion-gui-"v$V"-*.tar.gz \
+              dist/notion-gui-"$V"-*.zip dist/notion-gui-"$V"-*.tar.gz \
               --title "v$V" --generate-notes "${flags[@]}"
           fi
           # Version-bump path: tag the commit that was just released.
