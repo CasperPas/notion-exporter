@@ -36,9 +36,9 @@ jobs:
             V=$(sed -nE 's/^version = "([^"]+)".*/\1/p' notion-gui/Cargo.toml | head -1)
             latest=$(git tag -l 'v[0-9]*' | grep -v -- '-' | sed 's/^v//' | sort -V | tail -1 || true)
             if [[ -n "$latest" ]]; then
-              # keep V only when it sorts strictly after the newest stable tag
-              if [[ "$V" == "$latest" ]] || \
-                 [[ "$(printf '%s\n%s\n' "$latest" "$V" | sort -V | head -1)" != "$V" ]]; then
+              # keep V only when it sorts strictly after the newest stable
+              # tag: clear it when V is the smaller/equal of the two
+              if [[ "$(printf '%s\n%s\n' "$latest" "$V" | sort -V | head -1)" == "$V" ]]; then
                 V=""
               fi
             fi
