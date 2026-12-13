@@ -54,8 +54,7 @@ jobs:
             echo "release=false" >> "$GITHUB_OUTPUT"
             echo "version=" >> "$GITHUB_OUTPUT"
           fi
-          echo "plan decision: ref=$GITHUB_REF version='$V' output-file=$(wc -c < "$GITHUB_OUTPUT") bytes"
-          cat "$GITHUB_OUTPUT"
+          echo "plan decision: ref=$GITHUB_REF version='$V'"
 
   build:
     strategy:
