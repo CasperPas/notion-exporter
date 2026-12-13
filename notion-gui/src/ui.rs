@@ -325,17 +325,21 @@ fn central_panel(app: &mut AppState, ui: &mut egui::Ui) {
             }
         });
         ui.separator();
-        let visible = tree.visible(&filter);
+        // One flat pass over the exact render order — each row drawn once.
+        let order = tree.render_order(&filter);
         let filtering = !filter.trim().is_empty();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for i in visible {
-                render_node(tree, ui, i, filtering);
+            if filtering && order.is_empty() {
+                ui.weak("No pages match the filter.");
+            }
+            for i in order {
+                render_node(tree, ui, i);
             }
         });
     });
 }
 
-fn render_node(tree: &mut TreeModel, ui: &mut egui::Ui, i: usize, filtering: bool) {
+fn render_node(tree: &mut TreeModel, ui: &mut egui::Ui, i: usize) {
     let has_children = !tree.nodes[i].children.is_empty();
     ui.horizontal(|ui| {
         ui.add_space(tree.nodes[i].depth as f32 * 18.0);
@@ -373,14 +377,8 @@ fn render_node(tree: &mut TreeModel, ui: &mut egui::Ui, i: usize, filtering: boo
         };
         ui.label(label);
     });
-    // While filtering, ignore collapsed state so matches are never hidden
-    // behind unexpanded ancestors (review finding).
-    if has_children && (filtering || tree.expanded[i]) {
-        let children = tree.nodes[i].children.clone();
-        for c in children {
-            render_node(tree, ui, c, filtering);
-        }
-    }
+    // No recursion here: central_panel renders the flat order produced by
+    // TreeModel::render_order, so every node is drawn exactly once.
 }
 
 fn bottom_panel(app: &mut AppState, ui: &mut egui::Ui) {

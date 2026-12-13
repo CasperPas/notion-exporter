@@ -153,13 +153,9 @@ impl TreeModel {
         out
     }
 
-    /// Indices visible under a case-insensitive title filter: matches plus
-    /// all their ancestors (hierarchy preserved). Untitled pages also match
-    /// on their preview snippet. Empty filter = everything.
-    pub fn visible(&self, filter: &str) -> Vec<usize> {
-        if filter.trim().is_empty() {
-            return self.preorder();
-        }
+    /// Nodes shown while filtering: title/preview matches plus all their
+    /// ancestors, so the hierarchy context survives.
+    fn show_mask(&self, filter: &str) -> Vec<bool> {
         let f = filter.to_lowercase();
         let mut show = vec![false; self.nodes.len()];
         for (i, node) in self.nodes.iter().enumerate() {
@@ -177,7 +173,46 @@ impl TreeModel {
                 }
             }
         }
+        show
+    }
+
+    /// Indices visible under a case-insensitive title filter: matches plus
+    /// all their ancestors (hierarchy preserved). Untitled pages also match
+    /// on their preview snippet. Empty filter = everything.
+    pub fn visible(&self, filter: &str) -> Vec<usize> {
+        if filter.trim().is_empty() {
+            return self.preorder();
+        }
+        let show = self.show_mask(filter);
         self.preorder().into_iter().filter(|i| show[*i]).collect()
+    }
+
+    /// Exact render order: the node rows to draw, top to bottom. Without a
+    /// filter, collapsed subtrees are cut off; while filtering, only matches
+    /// and their ancestors are drawn (collapsed ancestors never hide a
+    /// match). Every node appears at most once — an earlier flat loop over
+    /// `visible()` combined with recursive rendering drew each node once per
+    /// visible ancestor (duplicate rows, phantom children).
+    pub fn render_order(&self, filter: &str) -> Vec<usize> {
+        let filtering = !filter.trim().is_empty();
+        let show = if filtering { self.show_mask(filter) } else { Vec::new() };
+        let mut out = Vec::new();
+        for &r in &self.roots {
+            if !filtering || show[r] {
+                self.walk_render(r, filtering, &show, &mut out);
+            }
+        }
+        out
+    }
+
+    fn walk_render(&self, i: usize, filtering: bool, show: &[bool], out: &mut Vec<usize>) {
+        out.push(i);
+        for &c in &self.nodes[i].children {
+            let draw = if filtering { show[c] } else { self.expanded[i] };
+            if draw {
+                self.walk_render(c, filtering, show, out);
+            }
+        }
     }
 
     /// Store the content snippet of an untitled page (load-time preview).
@@ -334,6 +369,40 @@ mod tests {
         t.set_subtree(e, true);
         assert_eq!(t.states[c], NodeState::Selected);
         assert_eq!(t.selected_count(), 3);
+    }
+
+    #[test]
+    fn render_order_draws_each_node_once_and_respects_collapse() {
+        let mut t = fixture(); // A(root,expanded) -> B ; C(root,expanded) -> D -> E
+        let a = t.index[&norm_id("a1")];
+        let b = t.index[&norm_id("b2")];
+        let c = t.index[&norm_id("c3")];
+        let d = t.index[&norm_id("d4")];
+        let e = t.index[&norm_id("e5")];
+        // Roots start expanded; D collapsed -> E hidden, no duplicates.
+        assert_eq!(t.render_order(""), vec![a, b, c, d]);
+        // Collapsing root A cuts its subtree (the root row itself stays).
+        t.expanded[a] = false;
+        assert_eq!(t.render_order(""), vec![a, c, d]);
+        // Expanding D reveals E exactly once.
+        t.expanded[a] = true;
+        t.expanded[d] = true;
+        assert_eq!(t.render_order(""), vec![a, b, c, d, e]);
+    }
+
+    #[test]
+    fn render_order_filter_shows_matches_and_ancestors_only() {
+        let t = fixture();
+        let a = t.index[&norm_id("a1")];
+        let c = t.index[&norm_id("c3")];
+        let d = t.index[&norm_id("d4")];
+        let e = t.index[&norm_id("e5")];
+        // Filter "E": ancestors C, D + match E; sibling branch A->B hidden.
+        // Collapsed state is ignored while filtering so E is never hidden.
+        assert_eq!(t.render_order("E"), vec![c, d, e]);
+        assert!(!t.render_order("E").contains(&a));
+        // No match -> nothing drawn.
+        assert!(t.render_order("zzz").is_empty());
     }
 
     #[test]
