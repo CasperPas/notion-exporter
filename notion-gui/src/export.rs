@@ -123,7 +123,8 @@ pub fn run<A: NotionApi>(
         let title = if titled {
             node.title.clone()
         } else if let Some(md) = &fetched {
-            untitled::snippet(md, 48).unwrap_or_else(|| fallback.clone())
+            untitled::snippet(md, untitled::PREVIEW_CHARS)
+                .unwrap_or_else(|| fallback.clone())
         } else {
             fallback.clone() // blank page: only used for the child folder
         };

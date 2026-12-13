@@ -5,14 +5,38 @@
 //! snippet of their text. The id-based fallback stays stable across runs
 //! (page ids never change), which keeps resume working.
 
+/// Snippet length shared by the tree preview and the export fallback name,
+/// so a page looks the same in the tree and on disk.
+pub const PREVIEW_CHARS: usize = 48;
+
 /// Stable fallback name: the first 8 characters of the page id.
 pub fn fallback(id: &str) -> String {
     format!("untitled-{}", id.chars().take(8).collect::<String>())
 }
 
-/// A page is blank when its Markdown holds no content at all.
+/// A page is blank when its Markdown holds no content at all. Lines that
+/// carry only bare HTML tags (e.g. `<p />`, what Notion emits for an empty
+/// paragraph) count as empty too.
 pub fn is_blank(md: &str) -> bool {
-    md.trim().is_empty()
+    md.lines().all(|l| l.trim().is_empty() || is_html_stub(l))
+}
+
+/// True when a line holds only whitespace and/or bare HTML tags such as
+/// `<p />` or `<br />` — no visible text at all.
+fn is_html_stub(line: &str) -> bool {
+    let mut rest = line.trim();
+    loop {
+        let Some(start) = rest.find('<') else {
+            return rest.trim().is_empty();
+        };
+        if !rest[..start].trim().is_empty() {
+            return false; // visible text before the tag
+        }
+        let Some(end) = rest[start..].find('>') else {
+            return false; // unclosed tag: treat conservatively as content
+        };
+        rest = rest[start + end + 1..].trim();
+    }
 }
 
 /// First `max_chars` characters of plain prose in `md`, for naming untitled
@@ -57,8 +81,10 @@ pub fn snippet(md: &str, max_chars: usize) -> Option<String> {
 /// One line of Markdown -> plain prose ("" when the line carries none).
 fn clean_line(line: &str) -> String {
     let mut s = line.trim();
-    // Fences, rules and table rows are not prose.
-    if s.is_empty() || s.starts_with("```") || s.starts_with("---") || s.starts_with('|') {
+    // Fences, rules, table rows and bare HTML stubs are not prose.
+    if s.is_empty() || s.starts_with("```") || s.starts_with("---") || s.starts_with('|')
+        || is_html_stub(s)
+    {
         return String::new();
     }
     // Leading block markers: heading hashes, quotes, list bullets.
@@ -163,6 +189,13 @@ mod tests {
     fn snippet_drops_images_fences_and_tables() {
         assert_eq!(snippet("![photo](p.png)", 40), None);
         assert_eq!(snippet("", 40), None);
+        // Bare HTML stubs (Notion's empty-paragraph output) carry no prose.
+        assert_eq!(snippet("<p />", 40), None);
+        assert_eq!(snippet("<p />\nReal words here", 40).as_deref(), Some("Real words here"));
+        assert!(is_blank("<p />"));
+        assert!(is_blank("<p />\n\n<br />  \n"));
+        assert!(!is_blank("<p />hello"));
+        assert!(!is_blank("a < b > c"));
         assert_eq!(snippet("```\nhello\n```", 40).as_deref(), Some("hello"));
         assert_eq!(snippet("| a | b |", 40), None);
     }

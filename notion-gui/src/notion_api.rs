@@ -75,7 +75,10 @@ impl NotionPage {
             } else {
                 None
             },
-            is_db_row: ptype == "database_id",
+            // "data_source_id" is the current parent type for database rows
+            // (Notion 2025-09+ data-source model); "database_id" is the legacy
+            // one. Both must be excluded from the document tree.
+            is_db_row: ptype == "database_id" || ptype == "data_source_id",
             id,
             title: title.trim().to_string(),
         })
@@ -217,6 +220,16 @@ impl NotionClient {
 
     /// Every page the token can see, paginated (100 per request).
     pub fn search_all_pages(&mut self) -> Result<Vec<NotionPage>, NotionError> {
+        self.search_all_pages_with(|_| {})
+    }
+
+    /// Same as [Self::search_all_pages], but calls `on_batch` with the
+    /// running page count after every round-trip. The API exposes no total
+    /// (cursor pagination), so callers can only report "found so far".
+    pub fn search_all_pages_with(
+        &mut self,
+        mut on_batch: impl FnMut(usize),
+    ) -> Result<Vec<NotionPage>, NotionError> {
         let mut pages = Vec::new();
         let mut cursor: Option<String> = None;
         loop {
@@ -235,6 +248,7 @@ impl NotionClient {
                     }
                 }
             }
+            on_batch(pages.len());
             let has_more = resp.get("has_more").and_then(Value::as_bool).unwrap_or(false);
             cursor = resp.get("next_cursor").and_then(Value::as_str).map(str::to_string);
             if !has_more || cursor.is_none() {
@@ -314,6 +328,9 @@ mod tests {
 
         let db = json!({ "id": "d1", "properties": {}, "parent": { "type": "database_id", "database_id": "db" } });
         assert!(NotionPage::from_value(&db).unwrap().is_db_row);
+        // Current API (2025-09+ data sources): rows report a data_source parent.
+        let ds = json!({ "id": "d2", "properties": {}, "parent": { "type": "data_source_id", "data_source_id": "ds" } });
+        assert!(NotionPage::from_value(&ds).unwrap().is_db_row);
     }
 
     #[test]
