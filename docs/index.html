@@ -44,6 +44,9 @@
   .shields { margin-top: 26px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
 
   section { padding: 56px 0; }
+  /* .wrap's class-level padding would otherwise override the section rule
+     (class beats element), killing the vertical spacing. */
+  section.wrap { padding: 56px 24px; }
   h2 { font-size: 30px; letter-spacing: -.01em; margin-bottom: 8px; }
   .sub { color: var(--muted); margin-bottom: 34px; }
 
@@ -127,7 +130,7 @@
     <div class="emo">🔒</div>
     <div>
       <b>Your token never leaves your machine — except to talk to Notion.</b>
-      <p>The PAT lives in RAM only: masked in the UI, never written to disk, never logged, never included in error messages. A token carries your account's full permissions, so revoke it in Notion → Settings → Developer connections when you're done.</p>
+      <p>The PAT lives in RAM only: masked in the UI, never written to disk, never logged, never included in error messages. A token carries your account's full permissions, so revoke it in <a href="https://app.notion.com/developers/connections" target="_blank" rel="noopener">Developer tools → Personal access tokens</a> when you're done.</p>
     </div>
   </div>
 </section>
