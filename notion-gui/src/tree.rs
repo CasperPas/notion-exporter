@@ -1,7 +1,8 @@
 //! Page tree model + tri-state selection — ported from Python `build_tree`.
 //!
-//! The tree holds metadata only (id/title/parent); content is never stored
-//! here, keeping memory flat even for large workspaces.
+//! The tree holds metadata only (id/title/parent plus a short content
+//! snippet for untitled pages); full content is never stored here, keeping
+//! memory flat even for large workspaces.
 //!
 //! Selection model: each node has an `own` flag (is the page itself selected).
 //! The displayed tri-state is derived:
@@ -17,9 +18,27 @@ use crate::notion_api::{norm_id, NotionPage};
 pub struct Node {
     pub id: String,
     pub title: String,
+    /// Short content snippet for untitled pages (set at load time); None
+    /// keeps the id-based fallback label. Raw `title` stays empty for
+    /// untitled pages so the export worker still recognises them.
+    pub preview: Option<String>,
     pub parent: Option<usize>,
     pub children: Vec<usize>,
     pub depth: usize,
+}
+
+impl Node {
+    /// What the tree shows: the raw title, else a content snippet, else the
+    /// stable id-based fallback for untitled pages.
+    pub fn display_title(&self) -> String {
+        if !self.title.is_empty() {
+            return self.title.clone();
+        }
+        match &self.preview {
+            Some(p) => p.clone(),
+            None => crate::untitled::fallback(&self.id),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +80,7 @@ impl TreeModel {
             model.nodes.push(Node {
                 id: p.id.clone(),
                 title: p.title.clone(),
+                preview: None,
                 parent: None,
                 children: Vec::new(),
                 depth: 0,
@@ -134,7 +154,8 @@ impl TreeModel {
     }
 
     /// Indices visible under a case-insensitive title filter: matches plus
-    /// all their ancestors (hierarchy preserved). Empty filter = everything.
+    /// all their ancestors (hierarchy preserved). Untitled pages also match
+    /// on their preview snippet. Empty filter = everything.
     pub fn visible(&self, filter: &str) -> Vec<usize> {
         if filter.trim().is_empty() {
             return self.preorder();
@@ -142,7 +163,12 @@ impl TreeModel {
         let f = filter.to_lowercase();
         let mut show = vec![false; self.nodes.len()];
         for (i, node) in self.nodes.iter().enumerate() {
-            if node.title.to_lowercase().contains(&f) {
+            let hit = node.title.to_lowercase().contains(&f)
+                || node
+                    .preview
+                    .as_deref()
+                    .is_some_and(|p| p.to_lowercase().contains(&f));
+            if hit {
                 show[i] = true;
                 let mut up = node.parent;
                 while let Some(p) = up {
@@ -152,6 +178,11 @@ impl TreeModel {
             }
         }
         self.preorder().into_iter().filter(|i| show[*i]).collect()
+    }
+
+    /// Store the content snippet of an untitled page (load-time preview).
+    pub fn set_preview(&mut self, node: usize, preview: Option<String>) {
+        self.nodes[node].preview = preview;
     }
 
     /// Recompute every tri-state from the `own` flags (children first).
@@ -313,6 +344,29 @@ mod tests {
         assert_eq!(t.selected_count(), 2); // A + B
         t.toggle(a);
         assert_eq!(t.selected_count(), 0);
+    }
+
+    #[test]
+    fn display_title_falls_back_for_untitled_pages() {
+        let pages = vec![page("abc123456789", "", None), page("t1", "Real", None)];
+        let mut t = TreeModel::build(&pages);
+        let u = t.index[&norm_id("abc123456789")];
+        let r = t.index[&norm_id("t1")];
+        assert_eq!(t.nodes[u].display_title(), "untitled-abc12345");
+        assert_eq!(t.nodes[r].display_title(), "Real");
+        t.set_preview(u, Some("Some content words".into()));
+        assert_eq!(t.nodes[u].display_title(), "Some content words");
+    }
+
+    #[test]
+    fn filter_matches_untitled_preview_text() {
+        let pages = vec![page("u1", "", None), page("k1", "Keep", None)];
+        let mut t = TreeModel::build(&pages);
+        let u = t.index[&norm_id("u1")];
+        t.set_preview(u, Some("quarterly planning notes".into()));
+        let vis = t.visible("planning");
+        assert_eq!(vis.len(), 1);
+        assert_eq!(vis[0], u, "preview text must find the untitled page");
     }
 
     #[test]

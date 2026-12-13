@@ -11,8 +11,9 @@ use std::sync::Arc;
 use egui::{Context, RichText};
 
 use crate::export::{self, Event, Stats};
-use crate::notion_api::{NotionClient, NotionError, NotionPage};
+use crate::notion_api::{NotionApi, NotionClient, NotionError, NotionPage};
 use crate::tree::{ExportPage, NodeState, TreeModel};
+use crate::untitled;
 
 pub(crate) enum LoadEvent {
     Done(TreeModel, usize), // tree + database-rows skipped
@@ -187,7 +188,20 @@ fn start_load(app: &mut AppState) {
             let db_rows = pages.iter().filter(|p| p.is_db_row).count();
             let doc_pages: Vec<NotionPage> =
                 pages.into_iter().filter(|p| !p.is_db_row).collect();
-            Ok((TreeModel::build(&doc_pages), db_rows))
+            let mut tree = TreeModel::build(&doc_pages);
+            // Untitled pages get a short content snippet as their tree label
+            // (one throttled fetch each; failures just keep the fallback).
+            let untitled: Vec<usize> = (0..tree.nodes.len())
+                .filter(|i| tree.nodes[*i].title.is_empty())
+                .collect();
+            for i in untitled {
+                let id = tree.nodes[i].id.clone();
+                if let Ok(md) = client.fetch_markdown(&id) {
+                    let _ = client.take_warnings(); // load-time splices are cosmetic
+                    tree.set_preview(i, untitled::snippet(&md, 48));
+                }
+            }
+            Ok((tree, db_rows))
         })();
         let ev = match result {
             Ok((tree, db)) => LoadEvent::Done(tree, db),
@@ -351,10 +365,11 @@ fn render_node(tree: &mut TreeModel, ui: &mut egui::Ui, i: usize, filtering: boo
                 }
             }
         }
+        let title = tree.nodes[i].display_title();
         let label = if has_children {
-            format!("{}  ({})", tree.nodes[i].title, tree.counts[i])
+            format!("{}  ({})", title, tree.counts[i])
         } else {
-            tree.nodes[i].title.clone()
+            title
         };
         ui.label(label);
     });
